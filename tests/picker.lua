@@ -13,6 +13,7 @@ vim.fn.writefile({ 'second' }, second)
 local executable = root .. '/elio'
 vim.fn.writefile({
   '#!/bin/sh',
+  'if [ "$1" = --version ]; then echo 1.9.0; exit 0; fi',
   'if [ "$1" = ipc ]; then',
   '  IFS= read -r hello',
   '  printf "start\\n" >> "$ELIO_TEST_IPC_LOG"',
@@ -28,11 +29,19 @@ vim.fn.writefile({
   'cat "$ELIO_TEST_LIST" > "$4"',
 }, executable)
 vim.fn.setfperm(executable, 'rwxr-xr-x')
+local configured = root .. '/configured elio'
+vim.fn.writefile({
+  '#!/bin/sh',
+  'echo "$1" >> "$ELIO_TEST_CONFIG_LOG"',
+  'exec ' .. vim.fn.shellescape(executable) .. ' "$@"',
+}, configured)
+vim.fn.setfperm(configured, 'rwxr-xr-x')
 vim.env.PATH = root .. ':' .. vim.env.PATH
 vim.env.ELIO_TEST_LIST = root .. '/selected'
 vim.env.ELIO_TEST_START = root .. '/start'
 vim.env.ELIO_TEST_IPC_LOG = root .. '/ipc-log'
 vim.fn.writefile({}, vim.env.ELIO_TEST_IPC_LOG)
+vim.env.ELIO_TEST_CONFIG_LOG = root .. '/configured-log'
 
 local function choose(mode, paths, cancel, start)
   vim.fn.writefile(paths, vim.env.ELIO_TEST_LIST)
@@ -78,13 +87,29 @@ local previous = vim.api.nvim_buf_get_name(0)
 choose('edit', { first }, true)
 assert(vim.api.nvim_buf_get_name(0) == previous)
 
-elio.setup({ open_for_directories = true })
+local notified
+local notify = vim.notify
+vim.notify = function(message) notified = message end
+elio.setup({ binary = root .. '/missing elio' })
+assert(elio.open('edit', directory) == nil, 'missing configured binary started elio')
+vim.notify = notify
+assert(notified and notified:find(root .. '/missing elio', 1, true), 'missing binary error omitted its path')
+elio.setup({ binary = configured, open_for_directories = true })
 vim.fn.writefile({ first }, vim.env.ELIO_TEST_LIST)
 vim.env.ELIO_TEST_CANCEL = '0'
 vim.cmd.edit(directory)
 local term = vim.api.nvim_get_current_buf()
 assert(vim.wait(3000, function() return not vim.api.nvim_buf_is_valid(term) end, 10), 'directory chooser did not exit')
 assert(vim.api.nvim_buf_get_name(0) == first)
+local health_ok, health_error = vim.health.ok, vim.health.error
+local health_results = {}
+vim.health.ok = function(message) health_results[#health_results + 1] = message end
+vim.health.error = function(message) health_results[#health_results + 1] = 'error: ' .. message end
+require('elio.health').check()
+vim.health.ok, vim.health.error = health_ok, health_error
+assert(health_results[#health_results] == 'elio 1.9.0', 'health did not check the configured binary')
+assert(vim.deep_equal(vim.fn.readfile(vim.env.ELIO_TEST_CONFIG_LOG),
+  { 'ipc', '--origin-id', '--version' }), 'IPC, chooser, or health bypassed the configured binary')
 
 assert(vim.wait(1000, function()
   local starts, stops = 0, 0

@@ -1,6 +1,6 @@
 # elio.nvim
 
-A Lua integration for [elio](https://github.com/elio-fm/elio) in Neovim. Requires Neovim 0.11+ and the [coordinating elio fork](https://github.com/hsanson/elio/blob/main/docs/coordination.md) with `--origin-id` support on your `PATH`.
+A Lua integration for [elio](https://github.com/elio-fm/elio) in Neovim. Requires Neovim 0.11+ and the [coordinating elio fork](https://github.com/hsanson/elio/blob/main/docs/coordination.md) with `--origin-id` support. The executable is found on `PATH` by default.
 
 Install this repository with any Neovim package manager, then run `:Elio`. It opens elio at the current file (or the current working directory when the buffer is unnamed or unavailable) in a floating terminal. Elio's `--chooser-file` supplies the selected paths.
 
@@ -25,6 +25,14 @@ Run `:checkhealth elio` to check the Neovim and elio versions. `:Elio` checks th
 The Ctrl shortcuts are Neovim terminal-buffer mappings: use them from elio's browsing view. Selecting multiple paths always opens quickfix, regardless of the chosen shortcut. Directory and unavailable paths are skipped. Elio's chooser protocol cannot unambiguously represent filenames containing newlines.
 
 You can also choose the opening mode before starting elio: `:Elio split`, `:Elio vsplit`, `:Elio tab`, or `:Elio quickfix`. In Lua, call `require('elio').open('edit', '/path/to/start')` for an explicit starting file or directory. No global keymaps are installed; bind `:Elio` yourself if desired.
+
+To use a local elio build, configure its executable before opening `:Elio`:
+
+```lua
+require('elio').setup({ binary = '/path/to/elio/target/debug/elio' })
+```
+
+This path is used for the IPC helper, the chooser, and `:checkhealth elio`. Combine `binary` and `open_for_directories` in one `setup` call if you replace netrw.
 
 To opt in to replacing netrw when opening directories, call this **early** in your `init.lua`, before netrw loads:
 

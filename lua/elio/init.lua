@@ -1,4 +1,5 @@
 local M = {}
+M.binary = 'elio'
 local sync = require('elio.sync')
 local active
 
@@ -65,8 +66,9 @@ function M.open(mode, path)
     if vim.api.nvim_win_is_valid(active.win) then vim.api.nvim_set_current_win(active.win) end
     return active.job
   end
-  if vim.fn.executable('elio') ~= 1 then
-    vim.notify('elio executable not found', vim.log.levels.ERROR)
+  local binary = M.binary
+  if vim.fn.executable(binary) ~= 1 then
+    vim.notify('elio executable not found: ' .. binary, vim.log.levels.ERROR)
     return
   end
 
@@ -82,7 +84,7 @@ function M.open(mode, path)
   end
 
   active = { win = vim.api.nvim_get_current_win() } -- reserve the session while IPC registers
-  local ipc = sync.start()
+  local ipc = sync.start(binary)
   if not ipc then
     active = nil
     vim.notify('elio: IPC helper did not become ready; elio not started', vim.log.levels.ERROR)
@@ -104,7 +106,7 @@ function M.open(mode, path)
   })
   local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode, ipc = ipc }
   active = session
-  local job = vim.fn.jobstart({ 'elio', '--origin-id', ipc.origin_id, '--chooser-file', session.output, path }, {
+  local job = vim.fn.jobstart({ binary, '--origin-id', ipc.origin_id, '--chooser-file', session.output, path }, {
     term = true,
     on_exit = function(_, code)
       vim.defer_fn(function() finish(session, code) end, 250) -- drain events published just before exit
@@ -130,6 +132,10 @@ end
 --- Call early in init.lua when replacing netrw for directories.
 function M.setup(opts)
   opts = opts or {}
+  if opts.binary ~= nil then
+    assert(type(opts.binary) == 'string' and opts.binary ~= '', 'elio: binary must be a nonempty string')
+    M.binary = opts.binary
+  end
   local group = vim.api.nvim_create_augroup('elio', { clear = true })
   if not opts.open_for_directories then return end
 

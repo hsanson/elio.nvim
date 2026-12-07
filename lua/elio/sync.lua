@@ -370,7 +370,7 @@ local function receive(state, message)
   end
 end
 
-function M.start()
+function M.start(binary)
   local random, err = vim.uv.random(16)
   if not random then
     warn('could not create origin ID: ' .. tostring(err))
@@ -379,7 +379,7 @@ function M.start()
   local origin_id = 'elio.nvim-' .. random:gsub('.', function(byte) return ('%02x'):format(byte:byte()) end)
   local state = { origin_id = origin_id, ready = false, aliases = {}, sources = {},
     edits = {}, seen = {}, pending = '' }
-  state.job = vim.fn.jobstart({ 'elio', 'ipc' }, {
+  state.job = vim.fn.jobstart({ binary or 'elio', 'ipc' }, {
     on_stdout = function(_, data)
       state.pending = state.pending .. table.concat(data, '\n')
       while true do

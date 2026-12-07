@@ -1,10 +1,16 @@
 # elio.nvim
 
-A Lua integration for [elio](https://github.com/elio-fm/elio) in Neovim. Requires Neovim 0.11+ and elio 1.9+ on your `PATH`.
+A Lua integration for [elio](https://github.com/elio-fm/elio) in Neovim. Requires Neovim 0.11+ and the [coordinating elio fork](https://github.com/hsanson/elio/blob/main/docs/coordination.md) with `--origin-id` support on your `PATH`.
 
 Install this repository with any Neovim package manager, then run `:Elio`. It opens elio at the current file (or the current working directory when the buffer is unnamed or unavailable) in a floating terminal. Elio's `--chooser-file` supplies the selected paths.
 
-Run `:checkhealth elio` to check that Neovim and the `elio` executable meet those minimum versions.
+While the embedded elio session runs, `elio ipc` subscribes to its completed file operations. Rename and move retarget matching loaded buffers without changing their contents; trash and delete leave buffers open with an `[elio: backing path missing]` marker. Modified buffers are never written or discarded. Ambiguous aliases, name collisions, and missed events are warned about instead of guessed. IPC must become ready before the chooser opens; otherwise `:Elio` does not start.
+
+The plugin advertises LSP rename/delete file-operation capabilities when `plugin/elio.lua` loads. Load it before starting language servers; restart clients that were already running. Servers receive `willRenameFiles`/`willDeleteFiles` before elio mutates a path and `didRenameFiles`/`didDeleteFiles` only for verified successes. Directory operations use the top-level folder URI. Modified buffers block deletes, and destination buffer collisions block renames. There is no second confirmation or force-through after a veto.
+
+Text-only LSP workspace edits are applied before elio proceeds and restored if it aborts or fails, provided no one has edited those buffers since. If a buffer changed meanwhile, the plugin preserves it and warns instead of overwriting work. Resource edits, edits requiring confirmation, and edits for multi-item proposals are vetoed because they cannot be rolled back safely after a partial result. An uncertain outcome leaves the edits in place and warns; inspect the buffers before saving.
+
+Run `:checkhealth elio` to check the Neovim and elio versions. `:Elio` checks that the IPC helper can register before opening the terminal.
 
 | In elio | Action |
 | --- | --- |

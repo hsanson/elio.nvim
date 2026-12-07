@@ -1,22 +1,27 @@
 local M = {}
+local sync = require('elio.sync')
 local active
 
 local commands = { edit = 'edit', split = 'split', vsplit = 'vsplit', tab = 'tabedit' }
 
 local function finish(session, code)
+  sync.stop(session.ipc)
   if vim.api.nvim_win_is_valid(session.win) then
     vim.api.nvim_win_close(session.win, true)
   end
   if vim.api.nvim_buf_is_valid(session.buf) then
     vim.api.nvim_buf_delete(session.buf, { force = true })
   end
-  active = nil
 
   local ok, paths = pcall(vim.fn.readfile, session.output)
   os.remove(session.output)
-  if code ~= 0 then return end -- elio uses a nonzero exit status for cancellation
+  if code ~= 0 then -- elio uses a nonzero exit status for cancellation
+    active = nil
+    return
+  end
   if not ok then
     vim.notify('elio: could not read chooser output', vim.log.levels.ERROR)
+    active = nil
     return
   end
 
@@ -29,11 +34,12 @@ local function finish(session, code)
   if #files ~= #paths then
     vim.notify('elio: skipped directories or unavailable files', vim.log.levels.WARN)
   end
-  if #files == 0 then return end
+  if #files == 0 then active = nil; return end
 
   if vim.api.nvim_win_is_valid(session.origin) then
     vim.api.nvim_set_current_win(session.origin)
   end
+  active = nil
   if #paths > 1 or session.mode == 'quickfix' then
     local items = {}
     for _, path in ipairs(files) do
@@ -75,6 +81,14 @@ function M.open(mode, path)
     path = vim.fn.filereadable(current) == 1 and current or vim.fn.getcwd()
   end
 
+  active = { win = vim.api.nvim_get_current_win() } -- reserve the session while IPC registers
+  local ipc = sync.start()
+  if not ipc then
+    active = nil
+    vim.notify('elio: IPC helper did not become ready; elio not started', vim.log.levels.ERROR)
+    return
+  end
+
   local width = math.max(1, math.floor(vim.o.columns * 0.9))
   local height = math.max(1, math.floor((vim.o.lines - 2) * 0.9))
   local buf = vim.api.nvim_create_buf(false, true)
@@ -88,12 +102,12 @@ function M.open(mode, path)
     style = 'minimal',
     border = 'rounded',
   })
-  local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode }
+  local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode, ipc = ipc }
   active = session
-  local job = vim.fn.jobstart({ 'elio', '--chooser-file', session.output, path }, {
+  local job = vim.fn.jobstart({ 'elio', '--origin-id', ipc.origin_id, '--chooser-file', session.output, path }, {
     term = true,
     on_exit = function(_, code)
-      vim.schedule(function() finish(session, code) end)
+      vim.defer_fn(function() finish(session, code) end, 250) -- drain events published just before exit
     end,
   })
   if job <= 0 then

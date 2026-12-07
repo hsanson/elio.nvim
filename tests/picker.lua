@@ -13,16 +13,26 @@ vim.fn.writefile({ 'second' }, second)
 local executable = root .. '/elio'
 vim.fn.writefile({
   '#!/bin/sh',
-  '[ "$1" = "--chooser-file" ] || exit 2',
-  'printf "%s" "$3" > "$ELIO_TEST_START"',
+  'if [ "$1" = ipc ]; then',
+  '  IFS= read -r hello',
+  '  printf "start\\n" >> "$ELIO_TEST_IPC_LOG"',
+  '  printf \'%s\\n\' \'{"version":1,"type":"ready","connection_id":"test","capabilities":["events","preflight"],"reconciliation_required":false}\'',
+  '  while IFS= read -r ignored; do :; done',
+  '  printf "stop\\n" >> "$ELIO_TEST_IPC_LOG"',
+  '  exit 0',
+  'fi',
+  '[ "$1" = "--origin-id" ] && [ -n "$2" ] && [ "$3" = "--chooser-file" ] || exit 2',
+  'printf "%s" "$5" > "$ELIO_TEST_START"',
   '[ "$ELIO_TEST_CANCEL" = 1 ] && exit 1',
   '[ "$ELIO_TEST_WAIT" = 1 ] && IFS= read -r ignored',
-  'cat "$ELIO_TEST_LIST" > "$2"',
+  'cat "$ELIO_TEST_LIST" > "$4"',
 }, executable)
 vim.fn.setfperm(executable, 'rwxr-xr-x')
 vim.env.PATH = root .. ':' .. vim.env.PATH
 vim.env.ELIO_TEST_LIST = root .. '/selected'
 vim.env.ELIO_TEST_START = root .. '/start'
+vim.env.ELIO_TEST_IPC_LOG = root .. '/ipc-log'
+vim.fn.writefile({}, vim.env.ELIO_TEST_IPC_LOG)
 
 local function choose(mode, paths, cancel, start)
   vim.fn.writefile(paths, vim.env.ELIO_TEST_LIST)
@@ -75,6 +85,15 @@ vim.cmd.edit(directory)
 local term = vim.api.nvim_get_current_buf()
 assert(vim.wait(3000, function() return not vim.api.nvim_buf_is_valid(term) end, 10), 'directory chooser did not exit')
 assert(vim.api.nvim_buf_get_name(0) == first)
+
+assert(vim.wait(1000, function()
+  local starts, stops = 0, 0
+  for _, record in ipairs(vim.fn.readfile(vim.env.ELIO_TEST_IPC_LOG)) do
+    if record == 'start' then starts = starts + 1 end
+    if record == 'stop' then stops = stops + 1 end
+  end
+  return starts == 7 and stops == 7
+end, 10), 'IPC helpers leaked or launched more than once per chooser')
 
 vim.fn.delete(root, 'rf')
 print('elio picker checks passed')

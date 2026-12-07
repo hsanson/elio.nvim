@@ -18,7 +18,17 @@ with tempfile.TemporaryDirectory() as tmp:
     bin_dir = root / 'bin'
     bin_dir.mkdir()
     elio = bin_dir / 'elio'
-    elio.write_text('#!/bin/sh\nexec sleep 10\n')
+    elio.write_text(
+        '#!/bin/sh\n'
+        'if [ \"$1\" = ipc ]; then\n'
+        '  IFS= read -r hello\n'
+        "  echo '{\"version\":1,\"type\":\"ready\",\"connection_id\":\"test\",\"capabilities\":[\"events\",\"preflight\"],\"reconciliation_required\":false}'\n"
+        '  while IFS= read -r ignored; do :; done\n'
+        '  exit 0\n'
+        'fi\n'
+        '[ "$1" = --origin-id ] && [ -n "$2" ] && [ "$3" = --chooser-file ] || exit 2\n'
+        'exec sleep 10\n'
+    )
     elio.chmod(0o755)
     init = root / 'init.lua'
     init.write_text(

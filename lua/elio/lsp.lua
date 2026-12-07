@@ -131,6 +131,7 @@ end
 
 --- Close the old textDocument URI before changing the name; reopen under the new URI.
 function M.rename_buffer(buf, destination)
+  local previous_name = vim.api.nvim_buf_get_name(buf)
   local clients = vim.lsp.get_clients({ bufnr = buf, _uninitialized = true })
   for _, client in ipairs(clients) do
     vim.lsp.buf_detach_client(buf, client.id)
@@ -139,7 +140,14 @@ function M.rename_buffer(buf, destination)
   for _, client in ipairs(clients) do
     vim.lsp.buf_attach_client(buf, client.id)
   end
-  if ok then after_rename(buf, destination) end
+  if ok then
+    local previous = vim.fn.bufnr(previous_name)
+    if previous > 0 and previous ~= buf and not vim.api.nvim_buf_is_loaded(previous)
+        and not vim.bo[previous].modified then
+      vim.api.nvim_buf_delete(previous, {})
+    end
+    after_rename(buf, destination)
+  end
   return ok, err
 end
 

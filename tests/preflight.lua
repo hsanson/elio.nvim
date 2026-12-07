@@ -31,14 +31,13 @@ function client:request_sync(method, params, timeout)
   calls[#calls + 1] = { method = method, files = params.files }
   return result
 end
+local rename_buffer = require('elio.lsp').rename_buffer
 package.loaded['elio.lsp'] = {
   clients = function() return supported and { client } or {} end,
   notify = function(item, source, destination)
     notices[#notices + 1] = { kind = item.kind, source = source, destination = destination }
   end,
-  rename_buffer = function(buf, destination)
-    return pcall(vim.api.nvim_buf_set_name, buf, destination)
-  end,
+  rename_buffer = rename_buffer,
 }
 local sync = require('elio.sync')
 local function path(name) return root .. '/' .. name end
@@ -211,6 +210,23 @@ local ok, err = xpcall(function()
   event('move', old_dir, new_dir, true, 'folder')
   assert(vim.api.nvim_buf_get_name(folder_buf) == new_dir .. '/sub/file')
   assert(#notices == 3 and notices[3].source == old_dir and notices[3].destination == new_dir)
+
+  local return_source = make('roundtrip/source')
+  vim.fn.mkdir(path('roundtrip/other'), 'p')
+  local return_destination = path('roundtrip/other/source')
+  local return_buf = buffer(return_source)
+  vim.api.nvim_buf_call(return_buf, function() vim.cmd('write') end)
+  result = { result = vim.NIL }
+  assert(proposal('outbound', 'move', { target(return_source, return_destination) }).decision == 'safe')
+  assert(vim.fn.rename(return_source, return_destination) == 0)
+  event('move', return_source, return_destination, false, 'outbound')
+  assert(vim.api.nvim_buf_get_name(return_buf) == return_destination)
+  local return_reply = proposal('return', 'move', { target(return_destination, return_source) })
+  assert(return_reply.decision == 'safe', return_reply.reason)
+  assert(vim.fn.rename(return_destination, return_source) == 0)
+  event('move', return_destination, return_source, false, 'return')
+  assert(vim.api.nvim_buf_get_name(return_buf) == return_source
+    and not vim.bo[return_buf].modified and vim.fn.readfile(return_source)[1] == 'roundtrip/source')
   sync.stop(state)
 end, debug.traceback)
 vim.notify = old_notify

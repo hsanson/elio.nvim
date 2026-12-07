@@ -5,14 +5,18 @@ local active
 
 local commands = { edit = 'edit', split = 'split', vsplit = 'vsplit', tab = 'tabedit' }
 
-local function finish(session, code)
-  sync.stop(session.ipc)
+local function close_float(session)
   if vim.api.nvim_win_is_valid(session.win) then
     vim.api.nvim_win_close(session.win, true)
   end
   if vim.api.nvim_buf_is_valid(session.buf) then
     vim.api.nvim_buf_delete(session.buf, { force = true })
   end
+end
+
+local function finish(session, code)
+  sync.stop(session.ipc)
+  close_float(session)
 
   local ok, paths = pcall(vim.fn.readfile, session.output)
   os.remove(session.output)
@@ -109,6 +113,7 @@ function M.open(mode, path)
   local job = vim.fn.jobstart({ binary, '--origin-id', ipc.origin_id, '--chooser-file', session.output, path }, {
     term = true,
     on_exit = function(_, code)
+      vim.schedule(function() close_float(session) end)
       vim.defer_fn(function() finish(session, code) end, 250) -- drain events published just before exit
     end,
   })

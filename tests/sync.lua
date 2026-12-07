@@ -266,12 +266,15 @@ local ok, err = xpcall(function()
     operation_id = 'late', event_id = 'late-1', sequence = 1,
     item = { kind = 'rename', source = wire(vim.env.ELIO_LATE_SOURCE),
       actual_destination = wire(vim.env.ELIO_LATE_DEST), subtree = false } }) }, vim.env.ELIO_LATE_FRAME)
+  local before_late_warnings = #warnings
   local terminal_job = assert(require('elio').open('edit', root))
   local terminal_buf = vim.api.nvim_get_current_buf()
   assert(vim.wait(2000, function() return not vim.api.nvim_buf_is_valid(terminal_buf) end, 10),
     'terminal did not finish: ' .. terminal_job)
-  assert(vim.api.nvim_buf_get_name(late_buf) == vim.env.ELIO_LATE_DEST,
+  assert(vim.wait(2000, function() return vim.api.nvim_buf_get_name(late_buf) == vim.env.ELIO_LATE_DEST end, 10),
     'event emitted shortly before exit was lost')
+  vim.wait(350) -- let the chooser's delayed IPC shutdown finish before leaving Neovim
+  assert(#warnings == before_late_warnings, 'normal chooser shutdown emitted an IPC warning')
 end, debug.traceback)
 vim.notify = notify
 vim.env.PATH = old_path

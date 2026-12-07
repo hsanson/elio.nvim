@@ -46,9 +46,28 @@ vim.env.ELIO_TEST_CONFIG_LOG = root .. '/configured-log'
 local function choose(mode, paths, cancel, start)
   vim.fn.writefile(paths, vim.env.ELIO_TEST_LIST)
   vim.env.ELIO_TEST_CANCEL = cancel and '1' or '0'
+  local original_defer, drain = vim.defer_fn
+  if cancel then
+    vim.defer_fn = function(callback, delay)
+      if delay == 250 then drain = callback; return end
+      return original_defer(callback, delay)
+    end
+  end
   local job = assert(elio.open(mode, start or directory))
   local term = vim.api.nvim_get_current_buf()
-  assert(vim.wait(3000, function() return not vim.api.nvim_buf_is_valid(term) end, 10), 'elio did not exit: ' .. job)
+  local win = vim.api.nvim_get_current_win()
+  if cancel then
+    assert(vim.wait(1000, function() return drain ~= nil end, 10), 'terminal exit was not observed')
+    assert(vim.wait(1000, function() return not vim.api.nvim_win_is_valid(win) end, 10),
+      'cancelled terminal remained visible until IPC drain')
+    assert(not vim.api.nvim_buf_is_valid(term), 'exited terminal buffer remained visible')
+    vim.defer_fn = original_defer
+    drain()
+  end
+  assert(vim.wait(3000, function()
+    local records = vim.fn.readfile(vim.env.ELIO_TEST_IPC_LOG)
+    return not vim.api.nvim_buf_is_valid(term) and records[#records] == 'stop'
+  end, 10), 'elio session did not finish: ' .. job)
 end
 
 vim.cmd.edit(first)
@@ -73,8 +92,9 @@ local shortcut_term = vim.api.nvim_get_current_buf()
 local shortcut = vim.fn.maparg('<C-v>', 't', false, true)
 assert(type(shortcut.callback) == 'function', 'terminal shortcut missing')
 shortcut.callback()
-assert(vim.wait(3000, function() return not vim.api.nvim_buf_is_valid(shortcut_term) end, 10), 'terminal shortcut did not exit: ' .. shortcut_job)
-assert(#vim.api.nvim_list_wins() == before_shortcut + 1)
+assert(vim.wait(3000, function()
+  return not vim.api.nvim_buf_is_valid(shortcut_term) and #vim.api.nvim_list_wins() == before_shortcut + 1
+end, 10), 'terminal shortcut did not finish: ' .. shortcut_job)
 assert(vim.api.nvim_buf_get_name(0) == first)
 vim.env.ELIO_TEST_WAIT = '0'
 
@@ -99,8 +119,9 @@ vim.fn.writefile({ first }, vim.env.ELIO_TEST_LIST)
 vim.env.ELIO_TEST_CANCEL = '0'
 vim.cmd.edit(directory)
 local term = vim.api.nvim_get_current_buf()
-assert(vim.wait(3000, function() return not vim.api.nvim_buf_is_valid(term) end, 10), 'directory chooser did not exit')
-assert(vim.api.nvim_buf_get_name(0) == first)
+assert(vim.wait(3000, function()
+  return not vim.api.nvim_buf_is_valid(term) and vim.api.nvim_buf_get_name(0) == first
+end, 10), 'directory chooser did not finish')
 local health_ok, health_error = vim.health.ok, vim.health.error
 local health_results = {}
 vim.health.ok = function(message) health_results[#health_results + 1] = message end

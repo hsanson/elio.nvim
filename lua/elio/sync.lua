@@ -23,7 +23,9 @@ end
 local function file_buffers()
   local result = {}
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' then
+    local kind = vim.bo[buf].buftype
+    if vim.api.nvim_buf_is_loaded(buf)
+        and (kind == '' or (kind == 'acwrite' and vim.b[buf].elio_write_pending)) then
       local name = vim.api.nvim_buf_get_name(buf)
       if name ~= '' then result[#result + 1] = { buf = buf, name = name } end
     end
@@ -48,6 +50,7 @@ local function within(name, source, subtree)
 end
 
 local function missing(buf)
+  lsp.clear_write(buf)
   vim.b[buf].elio_missing = true
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   vim.api.nvim_buf_set_extmark(buf, ns, 0, 0, {

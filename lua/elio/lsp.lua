@@ -76,6 +76,59 @@ function M.notify(item, source, destination)
   end
 end
 
+local waiting_writes = {}
+
+function M.clear_write(buf)
+  local pending = waiting_writes[buf]
+  if not pending then return end
+  if pending.write then vim.api.nvim_del_autocmd(pending.write) end
+  vim.api.nvim_del_autocmd(pending.wipe)
+  waiting_writes[buf] = nil
+  vim.b[buf].elio_write_pending = nil
+  vim.bo[buf].buftype = ''
+end
+
+local function after_rename(buf, destination)
+  local expected = vim.uv.fs_stat(destination)
+  local pending = waiting_writes[buf]
+  if not expected then M.clear_write(buf); return end
+  if pending then pending.expected = expected; return end
+
+  -- ponytail: acwrite until first save; remove when Neovim exposes a non-writing BF_NOTEDITED reset.
+  pending = { expected = expected }
+  waiting_writes[buf] = pending
+  vim.b[buf].elio_write_pending = true
+  vim.bo[buf].buftype = 'acwrite'
+
+  local function on_write()
+    local current = vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf))
+    if not current then
+      M.clear_write(buf)
+      return vim.api.nvim_buf_call(buf, function() vim.cmd('write') end)
+    end
+    local original = pending.expected
+    if current.dev ~= original.dev or current.ino ~= original.ino
+        or current.size ~= original.size or current.mtime.sec ~= original.mtime.sec
+        or current.mtime.nsec ~= original.mtime.nsec then
+      error('elio: destination changed since rename; refusing to overwrite', 0)
+    end
+    vim.api.nvim_del_autocmd(pending.write)
+    pending.write = nil
+    vim.bo[buf].buftype = ''
+    local ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd('write!') end)
+    if not ok then
+      vim.bo[buf].buftype = 'acwrite'
+      pending.write = vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = on_write })
+      error(err, 0)
+    end
+    M.clear_write(buf)
+  end
+  pending.write = vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = on_write })
+  pending.wipe = vim.api.nvim_create_autocmd('BufWipeout', {
+    buffer = buf, once = true, callback = function() waiting_writes[buf] = nil end,
+  })
+end
+
 --- Close the old textDocument URI before changing the name; reopen under the new URI.
 function M.rename_buffer(buf, destination)
   local clients = vim.lsp.get_clients({ bufnr = buf, _uninitialized = true })
@@ -86,6 +139,7 @@ function M.rename_buffer(buf, destination)
   for _, client in ipairs(clients) do
     vim.lsp.buf_attach_client(buf, client.id)
   end
+  if ok then after_rename(buf, destination) end
   return ok, err
 end
 

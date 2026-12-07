@@ -1,22 +1,38 @@
 local M = {}
+M.binary = 'elio'
+local sync = require('elio.sync')
 local active
 
 local commands = { edit = 'edit', split = 'split', vsplit = 'vsplit', tab = 'tabedit' }
+function M.has_ipc()
+  local ok, help = pcall(vim.fn.system, { M.binary, '--help' })
+  if not ok or vim.v.shell_error ~= 0 then return nil end
+  return help:find('elio ipc', 1, true) ~= nil
+    and help:find('--origin-id', 1, true) ~= nil
+end
 
-local function finish(session, code)
+local function close_float(session)
   if vim.api.nvim_win_is_valid(session.win) then
     vim.api.nvim_win_close(session.win, true)
   end
   if vim.api.nvim_buf_is_valid(session.buf) then
     vim.api.nvim_buf_delete(session.buf, { force = true })
   end
-  active = nil
+end
+
+local function finish(session, code)
+  if session.ipc then sync.stop(session.ipc) end
+  close_float(session)
 
   local ok, paths = pcall(vim.fn.readfile, session.output)
   os.remove(session.output)
-  if code ~= 0 then return end -- elio uses a nonzero exit status for cancellation
+  if code ~= 0 then -- elio uses a nonzero exit status for cancellation
+    active = nil
+    return
+  end
   if not ok then
     vim.notify('elio: could not read chooser output', vim.log.levels.ERROR)
+    active = nil
     return
   end
 
@@ -29,11 +45,12 @@ local function finish(session, code)
   if #files ~= #paths then
     vim.notify('elio: skipped directories or unavailable files', vim.log.levels.WARN)
   end
-  if #files == 0 then return end
+  if #files == 0 then active = nil; return end
 
   if vim.api.nvim_win_is_valid(session.origin) then
     vim.api.nvim_set_current_win(session.origin)
   end
+  active = nil
   if #paths > 1 or session.mode == 'quickfix' then
     local items = {}
     for _, path in ipairs(files) do
@@ -59,8 +76,9 @@ function M.open(mode, path)
     if vim.api.nvim_win_is_valid(active.win) then vim.api.nvim_set_current_win(active.win) end
     return active.job
   end
-  if vim.fn.executable('elio') ~= 1 then
-    vim.notify('elio executable not found', vim.log.levels.ERROR)
+  local binary = M.binary
+  if vim.fn.executable(binary) ~= 1 then
+    vim.notify('elio executable not found: ' .. binary, vim.log.levels.ERROR)
     return
   end
 
@@ -73,6 +91,23 @@ function M.open(mode, path)
   else
     local current = vim.api.nvim_buf_get_name(0)
     path = vim.fn.filereadable(current) == 1 and current or vim.fn.getcwd()
+  end
+
+  active = { win = vim.api.nvim_get_current_win() } -- reserve the session while checking support
+  local has_ipc = M.has_ipc()
+  if has_ipc == nil then
+    active = nil
+    vim.notify('elio: could not check --help for IPC support', vim.log.levels.ERROR)
+    return
+  end
+  local ipc
+  if has_ipc then
+    ipc = sync.start(binary)
+    if not ipc then
+      active = nil
+      vim.notify('elio: IPC helper did not become ready; elio not started', vim.log.levels.ERROR)
+      return
+    end
   end
 
   local width = math.max(1, math.floor(vim.o.columns * 0.9))
@@ -88,12 +123,23 @@ function M.open(mode, path)
     style = 'minimal',
     border = 'rounded',
   })
-  local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode }
+  local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode, ipc = ipc }
   active = session
-  local job = vim.fn.jobstart({ 'elio', '--chooser-file', session.output, path }, {
+  local args = { binary }
+  if ipc then
+    args[#args + 1] = '--origin-id'
+    args[#args + 1] = ipc.origin_id
+  end
+  vim.list_extend(args, { '--chooser-file', session.output, path })
+  local job = vim.fn.jobstart(args, {
     term = true,
     on_exit = function(_, code)
-      vim.schedule(function() finish(session, code) end)
+      if ipc then
+        vim.schedule(function() close_float(session) end)
+        vim.defer_fn(function() finish(session, code) end, 250) -- drain events published just before exit
+      else
+        vim.schedule(function() finish(session, code) end)
+      end
     end,
   })
   if job <= 0 then
@@ -116,6 +162,10 @@ end
 --- Call early in init.lua when replacing netrw for directories.
 function M.setup(opts)
   opts = opts or {}
+  if opts.binary ~= nil then
+    assert(type(opts.binary) == 'string' and opts.binary ~= '', 'elio: binary must be a nonempty string')
+    M.binary = opts.binary
+  end
   local group = vim.api.nvim_create_augroup('elio', { clear = true })
   if not opts.open_for_directories then return end
 

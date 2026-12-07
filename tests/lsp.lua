@@ -5,6 +5,13 @@ local original_detach = vim.lsp.buf_detach_client
 local original_attach = vim.lsp.buf_attach_client
 local original_factory = vim.lsp.protocol.make_client_capabilities
 local root = vim.fn.tempname()
+vim.fn.mkdir(root, 'p')
+local supported = root .. '/elio-ipc'
+vim.fn.writefile({ '#!/bin/sh', 'printf "elio ipc\\n--origin-id\\n"' }, supported)
+vim.fn.setfperm(supported, 'rwxr-xr-x')
+local basic = root .. '/elio-basic'
+vim.fn.writefile({ '#!/bin/sh', 'printf "  --chooser-file <FILE>\\n"' }, basic)
+vim.fn.setfperm(basic, 'rwxr-xr-x')
 local old = root .. '/source a.lua'
 local new = root .. '/destination b.lua'
 local calls = {}
@@ -36,11 +43,16 @@ local ok, err = xpcall(function()
     capabilities.workspace.fileOperations = nil
     return capabilities
   end
+  require('elio').setup({ binary = supported })
   vim.cmd.runtime('plugin/elio.lua')
   local operations = vim.lsp.protocol.make_client_capabilities().workspace.fileOperations
   for _, key in ipairs({ 'dynamicRegistration', 'didRename', 'didDelete', 'willRename', 'willDelete' }) do
     assert(operations[key] == true, 'capability not advertised: ' .. key)
   end
+  require('elio').setup({ binary = basic })
+  assert(vim.lsp.protocol.make_client_capabilities().workspace.fileOperations == nil,
+    'chooser-only binary advertised LSP file operations')
+  require('elio').setup({ binary = supported })
 
   local rename = 'workspace/didRenameFiles'
   local delete = 'workspace/didDeleteFiles'
@@ -112,6 +124,7 @@ local ok, err = xpcall(function()
   }))
   vim.api.nvim_buf_delete(buf, { force = true })
   vim.api.nvim_buf_delete(other, { force = true })
+  vim.fn.delete(root, 'rf')
 end, debug.traceback)
 
 vim.lsp.get_clients = original_get_clients

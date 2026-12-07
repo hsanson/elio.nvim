@@ -6,6 +6,7 @@ local helper = root .. '/elio'
 vim.fn.writefile({
   '#!/usr/bin/env python3',
   'import json, os, sys, threading, time',
+  'if sys.argv[1] == "--help": print("elio ipc\\n--origin-id <ID>"); sys.exit(0)',
   'if sys.argv[1] != "ipc":',
   '    assert sys.argv[1] == "--origin-id" and sys.argv[3] == "--chooser-file"',
   '    assert sys.argv[2] != os.environ.get("ELIO_PREVIOUS_ORIGIN")',

@@ -14,7 +14,9 @@ local executable = root .. '/elio'
 vim.fn.writefile({
   '#!/bin/sh',
   'if [ "$1" = --version ]; then echo 1.9.0; exit 0; fi',
+  'if [ "$1" = --help ]; then echo "--origin-id <ID>"; echo "elio ipc"; exit 0; fi',
   'if [ "$1" = ipc ]; then',
+  '  [ "$ELIO_TEST_IPC_FAIL" = 1 ] && exit 2',
   '  IFS= read -r hello',
   '  printf "start\\n" >> "$ELIO_TEST_IPC_LOG"',
   '  printf \'%s\\n\' \'{"version":1,"type":"ready","connection_id":"test","capabilities":["events","preflight"],"reconciliation_required":false}\'',
@@ -36,12 +38,30 @@ vim.fn.writefile({
   'exec ' .. vim.fn.shellescape(executable) .. ' "$@"',
 }, configured)
 vim.fn.setfperm(configured, 'rwxr-xr-x')
+local basic = root .. '/basic elio'
+vim.fn.writefile({
+  '#!/bin/sh',
+  'if [ "$1" = --help ]; then',
+  '  [ "$ELIO_TEST_HELP_FAIL" = 1 ] && exit 2',
+  '  echo "--chooser-file <FILE>"',
+  '  [ "$ELIO_TEST_PARTIAL" = 1 ] && echo "elio ipc"',
+  '  exit 0',
+  'fi',
+  'if [ "$1" = --version ]; then echo 1.9.0; exit 0; fi',
+  'printf "%s\\n" "$1" >> "$ELIO_TEST_BASIC_LOG"',
+  '[ "$1" = --chooser-file ] && [ "$#" -eq 3 ] || exit 2',
+  '[ "$ELIO_TEST_CANCEL" = 1 ] && exit 1',
+  'cat "$ELIO_TEST_LIST" > "$2"',
+}, basic)
+vim.fn.setfperm(basic, 'rwxr-xr-x')
 vim.env.PATH = root .. ':' .. vim.env.PATH
 vim.env.ELIO_TEST_LIST = root .. '/selected'
 vim.env.ELIO_TEST_START = root .. '/start'
 vim.env.ELIO_TEST_IPC_LOG = root .. '/ipc-log'
 vim.fn.writefile({}, vim.env.ELIO_TEST_IPC_LOG)
 vim.env.ELIO_TEST_CONFIG_LOG = root .. '/configured-log'
+vim.env.ELIO_TEST_BASIC_LOG = root .. '/basic-log'
+vim.fn.writefile({}, vim.env.ELIO_TEST_BASIC_LOG)
 
 local function choose(mode, paths, cancel, start)
   vim.fn.writefile(paths, vim.env.ELIO_TEST_LIST)
@@ -114,6 +134,15 @@ elio.setup({ binary = root .. '/missing elio' })
 assert(elio.open('edit', directory) == nil, 'missing configured binary started elio')
 vim.notify = notify
 assert(notified and notified:find(root .. '/missing elio', 1, true), 'missing binary error omitted its path')
+elio.setup({ binary = executable })
+vim.env.ELIO_TEST_IPC_FAIL = '1'
+notified = nil
+vim.notify = function(message) notified = message end
+assert(elio.open('edit', directory) == nil, 'failed advertised IPC launched chooser')
+vim.notify = notify
+vim.env.ELIO_TEST_IPC_FAIL = nil
+assert(notified and notified:find('IPC helper did not become ready', 1, true),
+  'advertised IPC failure did not stop the chooser')
 elio.setup({ binary = configured, open_for_directories = true })
 vim.fn.writefile({ first }, vim.env.ELIO_TEST_LIST)
 vim.env.ELIO_TEST_CANCEL = '0'
@@ -122,15 +151,65 @@ local term = vim.api.nvim_get_current_buf()
 assert(vim.wait(3000, function()
   return not vim.api.nvim_buf_is_valid(term) and vim.api.nvim_buf_get_name(0) == first
 end, 10), 'directory chooser did not finish')
-local health_ok, health_error = vim.health.ok, vim.health.error
+local health_ok, health_error, health_warn = vim.health.ok, vim.health.error, vim.health.warn
 local health_results = {}
 vim.health.ok = function(message) health_results[#health_results + 1] = message end
 vim.health.error = function(message) health_results[#health_results + 1] = 'error: ' .. message end
+vim.health.warn = function(message) health_results[#health_results + 1] = 'warn: ' .. message end
 require('elio.health').check()
-vim.health.ok, vim.health.error = health_ok, health_error
-assert(health_results[#health_results] == 'elio 1.9.0', 'health did not check the configured binary')
+assert(health_results[#health_results - 1] == 'elio 1.9.0', 'health did not check the configured binary')
+assert(health_results[#health_results] == 'elio IPC coordination supported', 'health missed IPC support')
 assert(vim.deep_equal(vim.fn.readfile(vim.env.ELIO_TEST_CONFIG_LOG),
-  { 'ipc', '--origin-id', '--version' }), 'IPC, chooser, or health bypassed the configured binary')
+  { '--help', 'ipc', '--origin-id', '--version', '--help' }),
+  'IPC, chooser, help, or health bypassed the configured binary')
+
+elio.setup({ binary = basic })
+vim.fn.writefile({ second }, vim.env.ELIO_TEST_LIST)
+local basic_job = assert(elio.open('edit', directory))
+local basic_term = vim.api.nvim_get_current_buf()
+assert(vim.wait(3000, function()
+  return not vim.api.nvim_buf_is_valid(basic_term) and vim.api.nvim_buf_get_name(0) == second
+end, 10), 'chooser-only elio did not open the selected file: ' .. basic_job)
+assert(vim.deep_equal(vim.fn.readfile(vim.env.ELIO_TEST_BASIC_LOG), { '--chooser-file' }),
+  'chooser-only elio started IPC or received --origin-id')
+health_results = {}
+require('elio.health').check()
+assert(health_results[#health_results]:find('warn: elio IPC unavailable', 1, true),
+  'health did not warn about chooser-only mode')
+
+vim.env.ELIO_TEST_PARTIAL = '1' -- the helper alone is not enough without --origin-id
+vim.fn.writefile({ first }, vim.env.ELIO_TEST_LIST)
+basic_job = assert(elio.open('edit', directory))
+basic_term = vim.api.nvim_get_current_buf()
+assert(vim.wait(3000, function()
+  return not vim.api.nvim_buf_is_valid(basic_term) and vim.api.nvim_buf_get_name(0) == first
+end, 10), 'partial IPC support did not fall back: ' .. basic_job)
+assert(vim.deep_equal(vim.fn.readfile(vim.env.ELIO_TEST_BASIC_LOG),
+  { '--chooser-file', '--chooser-file' }), 'partial IPC support attempted coordination')
+vim.env.ELIO_TEST_PARTIAL = nil
+vim.env.ELIO_TEST_CANCEL = '1'
+local before_cancel = vim.api.nvim_buf_get_name(0)
+basic_job = assert(elio.open('edit', directory))
+basic_term = vim.api.nvim_get_current_buf()
+assert(vim.wait(3000, function()
+  return not vim.api.nvim_buf_is_valid(basic_term) and vim.api.nvim_buf_get_name(0) == before_cancel
+end, 10), 'chooser-only cancellation did not return to the current buffer: ' .. basic_job)
+vim.env.ELIO_TEST_CANCEL = '0'
+assert(vim.deep_equal(vim.fn.readfile(vim.env.ELIO_TEST_BASIC_LOG),
+  { '--chooser-file', '--chooser-file', '--chooser-file' }), 'chooser-only cancellation attempted IPC')
+
+vim.env.ELIO_TEST_HELP_FAIL = '1'
+notified = nil
+vim.notify = function(message) notified = message end
+assert(elio.open('edit', directory) == nil, 'failed help probe launched chooser')
+vim.notify = notify
+assert(notified and notified:find('could not check --help', 1, true), 'failed help probe did not report an error')
+health_results = {}
+require('elio.health').check()
+assert(health_results[#health_results]:find('error: elio --help failed', 1, true),
+  'health did not report failed capability inspection')
+vim.env.ELIO_TEST_HELP_FAIL = nil
+vim.health.ok, vim.health.error, vim.health.warn = health_ok, health_error, health_warn
 
 assert(vim.wait(1000, function()
   local starts, stops = 0, 0

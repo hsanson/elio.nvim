@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     elio = bin_dir / 'elio'
     elio.write_text(
         '#!/bin/sh\n'
+        'if [ "$1" = --help ]; then echo "elio ipc"; echo "--origin-id <ID>"; exit 0; fi\n'
         'if [ \"$1\" = ipc ]; then\n'
         '  IFS= read -r hello\n'
         "  echo '{\"version\":1,\"type\":\"ready\",\"connection_id\":\"test\",\"capabilities\":[\"events\",\"preflight\"],\"reconciliation_required\":false}'\n"

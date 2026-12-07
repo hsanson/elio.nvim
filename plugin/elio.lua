@@ -5,6 +5,7 @@ vim.g.loaded_elio_nvim = true
 local make_capabilities = vim.lsp.protocol.make_client_capabilities
 vim.lsp.protocol.make_client_capabilities = function(...)
   local capabilities = make_capabilities(...)
+  if require('elio').has_ipc() ~= true then return capabilities end
   local operations = capabilities.workspace.fileOperations or {}
   capabilities.workspace.fileOperations = operations
   operations.dynamicRegistration = true

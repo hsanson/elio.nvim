@@ -39,7 +39,7 @@ local ok, err = pcall(function()
   vim.env.ELIO_HEALTH_FAIL = '0'
 
   vim.fn.setfperm(executable, 'rw-r--r--')
-  assert(report():find('elio executable not found in PATH', 1, true))
+  assert(report():find('elio executable not found:', 1, true))
 end)
 vim.env.PATH = old_path
 vim.fn.delete(root, 'rf')

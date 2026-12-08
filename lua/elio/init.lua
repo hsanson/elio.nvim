@@ -1,15 +1,8 @@
 local M = {}
 M.binary = 'elio'
-local sync = require('elio.sync')
 local active
 
 local commands = { edit = 'edit', split = 'split', vsplit = 'vsplit', tab = 'tabedit' }
-function M.has_ipc()
-  local ok, help = pcall(vim.fn.system, { M.binary, '--help' })
-  if not ok or vim.v.shell_error ~= 0 then return nil end
-  return help:find('elio ipc', 1, true) ~= nil
-    and help:find('--origin-id', 1, true) ~= nil
-end
 
 local function close_float(session)
   if vim.api.nvim_win_is_valid(session.win) then
@@ -21,8 +14,19 @@ local function close_float(session)
 end
 
 local function finish(session, code)
-  if session.ipc then sync.stop(session.ipc) end
   close_float(session)
+  vim.cmd.checktime()
+  local missing = {}
+  for buf, path in pairs(session.existing) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == path
+      and vim.fn.filereadable(path) == 0 then
+      missing[#missing + 1] = path
+    end
+  end
+  if #missing > 0 then
+    table.sort(missing)
+    vim.notify('elio: backing files missing:\n' .. table.concat(missing, '\n'), vim.log.levels.WARN)
+  end
 
   local ok, paths = pcall(vim.fn.readfile, session.output)
   os.remove(session.output)
@@ -93,20 +97,11 @@ function M.open(mode, path)
     path = vim.fn.filereadable(current) == 1 and current or vim.fn.getcwd()
   end
 
-  active = { win = vim.api.nvim_get_current_win() } -- reserve the session while checking support
-  local has_ipc = M.has_ipc()
-  if has_ipc == nil then
-    active = nil
-    vim.notify('elio: could not check --help for IPC support', vim.log.levels.ERROR)
-    return
-  end
-  local ipc
-  if has_ipc then
-    ipc = sync.start(binary)
-    if not ipc then
-      active = nil
-      vim.notify('elio: IPC helper did not become ready; elio not started', vim.log.levels.ERROR)
-      return
+  local existing = {}
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) and vim.bo[buf].buftype == '' then
+      local name = vim.api.nvim_buf_get_name(buf)
+      if name ~= '' and vim.fn.filereadable(name) == 1 then existing[buf] = name end
     end
   end
 
@@ -123,23 +118,12 @@ function M.open(mode, path)
     style = 'minimal',
     border = 'rounded',
   })
-  local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode, ipc = ipc }
+  local session = { buf = buf, win = win, origin = origin, output = vim.fn.tempname(), mode = mode, existing = existing }
   active = session
-  local args = { binary }
-  if ipc then
-    args[#args + 1] = '--origin-id'
-    args[#args + 1] = ipc.origin_id
-  end
-  vim.list_extend(args, { '--chooser-file', session.output, path })
-  local job = vim.fn.jobstart(args, {
+  local job = vim.fn.jobstart({ binary, '--chooser-file', session.output, path }, {
     term = true,
     on_exit = function(_, code)
-      if ipc then
-        vim.schedule(function() close_float(session) end)
-        vim.defer_fn(function() finish(session, code) end, 250) -- drain events published just before exit
-      else
-        vim.schedule(function() finish(session, code) end)
-      end
+      vim.schedule(function() finish(session, code) end)
     end,
   })
   if job <= 0 then

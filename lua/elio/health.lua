@@ -31,14 +31,6 @@ function M.check()
     vim.health.error('elio 1.9.0+ required (found ' .. tostring(version) .. ')')
   end
 
-  local ipc = require('elio').has_ipc()
-  if ipc then
-    vim.health.ok('elio IPC coordination supported')
-  elseif ipc == false then
-    vim.health.warn('elio IPC unavailable; chooser only (no buffer or LSP file-operation sync)')
-  else
-    vim.health.error('elio --help failed; cannot determine IPC support')
-  end
 end
 
 return M

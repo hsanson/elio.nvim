@@ -20,14 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     elio = bin_dir / 'elio'
     elio.write_text(
         '#!/bin/sh\n'
-        'if [ "$1" = --help ]; then echo "elio ipc"; echo "--origin-id <ID>"; exit 0; fi\n'
-        'if [ \"$1\" = ipc ]; then\n'
-        '  IFS= read -r hello\n'
-        "  echo '{\"version\":1,\"type\":\"ready\",\"connection_id\":\"test\",\"capabilities\":[\"events\",\"preflight\"],\"reconciliation_required\":false}'\n"
-        '  while IFS= read -r ignored; do :; done\n'
-        '  exit 0\n'
-        'fi\n'
-        '[ "$1" = --origin-id ] && [ -n "$2" ] && [ "$3" = --chooser-file ] || exit 2\n'
+        '[ \"$1\" = --chooser-file ] && [ \"$#\" -eq 3 ] || exit 2\n'
         'exec sleep 10\n'
     )
     elio.chmod(0o755)
